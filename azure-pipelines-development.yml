@@ -1,0 +1,68 @@
+trigger:
+  branches:
+    include:
+      - main
+
+pool:
+  name: frontend-agent
+
+variables:
+  dockerRegistryServiceConnection: "DockerHubConnection"
+  dockerRegistry: "docker.io"
+
+stages:
+  # ------------ PROD STAGE ------------
+  - stage: Prod
+    displayName: "Deploy to Prod"
+    variables:
+      imageName: "madhubanecoretreat/madhuban-backend"
+
+      buildVersion: $[counter('build-version', 1)]
+    jobs:
+      - deployment: DeployToProd
+        displayName: "Manual Approval and Deploy to Prod"
+        environment: "prod" # 🔒 Will ask for manual approval
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - task: NodeTool@0
+                  inputs:
+                    versionSpec: "22.x"
+                  displayName: "Install Node.js"
+
+                - script: npm install
+                  displayName: "Install dependencies"
+
+                - powershell: |
+                    $image = "$(dockerRegistry)/$(imageName):latest"
+                    $backupTag = "$(dockerRegistry)/$(imageName):build-$(buildVersion)"
+
+                    Write-Host "Checking if latest image exists: $image"
+                    $ErrorActionPreference = "Continue"
+                    $pullResult = docker pull $image 2>&1
+                    $pullExitCode = $LASTEXITCODE
+
+                    if ($pullExitCode -eq 0) {
+                        Write-Host "Latest image found. Backing it up with tag: $backupTag"
+                        docker tag $image $backupTag
+                        docker push $backupTag
+                    } else {
+                        Write-Host "No existing latest image found. Skipping backup."
+                    }
+                    exit 0
+                  displayName: "Backup previous latest image"
+
+                - task: Docker@2
+                  displayName: "Build and Push Docker Image (Prod)"
+                  inputs:
+                    command: buildAndPush
+                    repository: $(imageName)
+                    dockerfile: "**/Dockerfile"
+                    containerRegistry: $(dockerRegistryServiceConnection)
+                    tags: |
+                      latest
+
+                - script: |
+                    curl -X POST https://api.render.com/deploy/srv-d66s0106fj8s739cdrig?key=uzppK-2OvNE
+                  displayName: "Trigger Render Deploy (Prod)"
